@@ -232,6 +232,7 @@
   !if $(AUTO_VIRT_ABL)
       GCC:*_*_*_CC_FLAGS = -DAUTO_VIRT_ABL
   !endif
+  GCC:*_*_*_CC_FLAGS = -flto
 
 
 [PcdsFixedAtBuild.common]
