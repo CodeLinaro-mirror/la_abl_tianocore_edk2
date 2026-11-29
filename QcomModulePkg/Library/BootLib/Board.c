@@ -208,6 +208,22 @@ GetChipInfo (struct BoardInfo *platform_board_info,
                                          &platform_board_info->RawChipId);
   if (EFI_ERROR (Status))
     return Status;
+
+  platform_board_info->FeatureCode = EFICHIPINFO_FEATURE_CODE_UNKNOWN;
+  if ((platform_board_info->RawChipId == EFICHIPINFO_ID_CQM_SHIKRA) ||
+      (platform_board_info->RawChipId == EFICHIPINFO_ID_CQS_SHIKRA)) {
+    EFIChipInfoSKUType SkuInfo;
+
+    Status = pChipInfoProtocol->GetSKU (pChipInfoProtocol, &SkuInfo);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((EFI_D_ERROR, "Shikra: ChipInfo GetSKU failed, Status = (0x%x)\n",
+              Status));
+      return Status;
+    } else {
+      platform_board_info->FeatureCode = SkuInfo.eFeatureCode;
+    }
+  }
+
   Status = pChipInfoProtocol->GetChipVersion (
       pChipInfoProtocol, &platform_board_info->ChipVersion);
   if (EFI_ERROR (Status))
@@ -959,6 +975,48 @@ UINT32 BoardPlatformHlosSubType (VOID)
   return platform_board_info.HlosSubType;
 }
 
+STATIC BOOLEAN
+IsShikraChip (
+  IN UINT32 ChipId
+  )
+{
+  return (ChipId == EFICHIPINFO_ID_CQM_SHIKRA) ||
+         (ChipId == EFICHIPINFO_ID_CQS_SHIKRA) ||
+         (ChipId == EFICHIPINFO_ID_IQS_SHIKRA);
+}
+
+/* SoftSKU-disabled fallback for Shikra only: classify the ChipInfo SKU
+ * feature code (cached in platform_board_info by GetChipInfo()) into an
+ * AA/AB SKU, since the SoftSKU DXE is not available to resolve FP1 vs
+ * FP2 in that case. */
+STATIC VOID
+GetShikraFeatureSoftSkuId (
+  IN UINT32 ChipId,
+  OUT EFI_SOFT_SKU_ID_TYPE *eSoftSKUId
+  )
+{
+  if (ChipId == EFICHIPINFO_ID_IQS_SHIKRA) {
+    /* IQS_SHIKRA has no AA; it is always the AB SKU. */
+    DEBUG ((EFI_D_ERROR, "SoftSKU disabled. Shikra IQS AB SKU\n"));
+    *eSoftSKUId = SOFT_SKU_ID_FP2;
+    return;
+  }
+
+  if ((platform_board_info.FeatureCode == EFICHIPINFO_FEATURE_CODE_AA) ||
+      (platform_board_info.FeatureCode == EFICHIPINFO_FEATURE_CODE_Y2) ||
+      (platform_board_info.FeatureCode == EFICHIPINFO_FEATURE_CODE_Y3)) {
+    DEBUG ((EFI_D_ERROR,
+            "SoftSKU disabled. Shikra AA SKU; FeatureCode=0x%x\n",
+            platform_board_info.FeatureCode));
+    *eSoftSKUId = SOFT_SKU_ID_FP1;
+  } else {
+    DEBUG ((EFI_D_ERROR,
+            "SoftSKU disabled. Shikra AB SKU; FeatureCode=0x%x\n",
+            platform_board_info.FeatureCode));
+    *eSoftSKUId = SOFT_SKU_ID_FP2;
+  }
+}
+
 VOID BoardSoftSku (EFI_SOFT_SKU_ID *SKUId)
 {
   EFI_STATUS Status = EFI_SUCCESS;
@@ -966,6 +1024,15 @@ VOID BoardSoftSku (EFI_SOFT_SKU_ID *SKUId)
   EFI_SOFT_SKU_STATUS TAStatus;
 
   SKUId->eSoftSKUId = 0;
+
+  /* Shikra has no SoftSKU support; always derive the SKU from
+   * ChipInfo's feature code, regardless of SoftSKU protocol/TA status. */
+  if (IsShikraChip (platform_board_info.RawChipId)) {
+    GetShikraFeatureSoftSkuId (platform_board_info.RawChipId,
+                                &SKUId->eSoftSKUId);
+    return;
+  }
+
   Status = gBS->LocateProtocol (&gEfiSoftSkuProtocolGuid, NULL,
                                        (VOID **)&pSoftSkuProtocol);
   if (EFI_ERROR (Status)) {

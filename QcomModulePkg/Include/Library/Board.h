@@ -99,6 +99,7 @@ struct BoardInfo {
   UINT32 PackageId;
   UINT32 HlosSubType;
   UINT32 SoftSkuId;
+  EFIChipInfoFeatureCodeType FeatureCode;
 };
 
 EFI_STATUS
